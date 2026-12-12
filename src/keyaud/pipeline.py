@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from . import Meter
+from . import BANDS, Meter
 from .cache import Keeper
 from . import index as index_mod
 from . import ingest as ingest_mod
@@ -12,6 +12,8 @@ from . import query as query_mod
 from . import report as report_mod
 
 DEFAULT_CAPACITY = 4
+
+DUMP_FIELDS = ("id", "host", "account", "keytype", "bits", "options", "comment")
 
 
 def open_batch(lines, capacity=DEFAULT_CAPACITY):
@@ -23,7 +25,7 @@ def open_batch(lines, capacity=DEFAULT_CAPACITY):
         "records": records,
         "by_id": {rec["id"]: rec for rec in records},
         "index": table,
-        "keeper": Keeper(capacity if False else DEFAULT_CAPACITY),
+        "keeper": Keeper(capacity),
         "meter": meter,
         "stats": {"lines": len(lines), "records": len(records),
                   "refused": refused, "asks": 0, "served": 0, "rows": 0},
@@ -34,9 +36,7 @@ def ask(state, spec):
     """Answer one question."""
     ok, why = query_mod.check(spec)
     if not ok:
-        state["stats"]["asks"] += 1
-        state["stats"]["served"] += 1
-        return {"ok": True, "reason": why, "rows": []}
+        return {"ok": False, "reason": why, "rows": []}
     rows = query_mod.run(state, spec, state["meter"])
     state["stats"]["asks"] += 1
     state["stats"]["served"] += 1
@@ -56,14 +56,17 @@ def text(state):
 
 def dump(state):
     """Serialise the batch."""
-    bands = {}
-    for band in set(rec["band"] for rec in state["records"]):
-        bands[band] = sum(1 for rec in state["records"] if rec["band"] == band)
+    bands = {name: 0 for name in BANDS}
+    for rec in state["records"]:
+        bands[rec["band"]] += 1
+    keytypes = {}
+    for rec in state["records"]:
+        keytypes[rec["keytype"]] = keytypes.get(rec["keytype"], 0) + 1
     payload = {
         "count": state["index"]["count"],
-        "bands": bands,
-        "keytype": {name: sum(1 for rec in state["records"] if rec["keytype"] == name) for name in set(rec["keytype"] for rec in state["records"])},
-        "records": [dict(rec) for rec in state["records"]],
-        "buckets": state["index"]["buckets"],
+        "bands": {name: bands[name] for name in sorted(bands)},
+        "keytypes": {name: keytypes[name] for name in sorted(keytypes)},
+        "records": [[rec[name] for name in DUMP_FIELDS]
+                    for rec in state["records"]],
     }
-    return json.dumps(payload).encode("utf-8")
+    return json.dumps(payload, separators=(",", ":")).encode("utf-8")

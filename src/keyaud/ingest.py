@@ -43,6 +43,8 @@ def _refuse(parts):
         return "bits"
     elif len(parts[5]) > 120 or (parts[5] != '-' and not OPTION_RE.match(parts[5])):
         return "options"
+    elif not COMMENT_RE.match(parts[6]):
+        return "comment"
     return ""
 
 
@@ -59,6 +61,7 @@ def _band(weight):
 SCORING = (
     (35, lambda rec: _weak_key(rec)),
     (22, lambda rec: rec["options"] == "-"),
+    (16, lambda rec: "command=" in rec["options"] and "from=" not in rec["options"]),
     (14, lambda rec: rec["comment"] in ("-", "root@localhost")),
     (12, lambda rec: rec["account"] == "root"),
     (10, lambda rec: "no-pty" not in rec["options"] and "restrict" not in rec["options"]),
@@ -90,7 +93,7 @@ def read(lines, meter=None):
     records = []
     refused = {}
     for raw in lines:
-        meter.spend(len(raw))
+        meter.spend(1)
         parts = raw.split(SEP)
         why = _refuse(parts)
         if why:
@@ -100,5 +103,4 @@ def read(lines, meter=None):
         rec["weight"] = _score(rec)
         rec["band"] = _band(rec["weight"])
         records.append(rec)
-        meter.spend(5)
     return records, refused

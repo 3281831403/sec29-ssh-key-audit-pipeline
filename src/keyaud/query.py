@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from . import BAND_AT, BANDS, GROUPS, Meter
+from .ingest import KEYTYPES
 
 KEYS = ("host", "band", "facet", "floor", "limit")
 
@@ -20,7 +21,7 @@ def check(spec):
         return False, "group"
     if not isinstance(band, str) or (band != "*" and band not in BANDS):
         return False, "band"
-    if not isinstance(facet, str) or not facet or len(facet) > 32:
+    if not isinstance(facet, str) or (facet != "*" and facet not in KEYTYPES):
         return False, "facet"
     if not isinstance(floor, int) or isinstance(floor, bool) or not 0 <= floor <= 130:
         return False, "floor"
@@ -29,24 +30,28 @@ def check(spec):
     return True, ""
 
 
+def _key_of(spec):
+    return (spec["host"], spec["band"], spec["facet"],
+            spec["floor"], spec["limit"])
+
+
 def run(state, spec, meter):
     """Return the rows one question asks for."""
-    key = spec["host"]
-    kept = state["keeper"].get(key)
+    kept = state["keeper"].get(_key_of(spec))
     if kept is not None:
-        meter.spend(1)
-        return list(kept)
-    meter.spend(len(state["records"]))
+        return [dict(row) for row in kept]
     names = GROUPS if spec["host"] == "*" else (spec["host"],)
     cells = {}
     for name in names:
-        for record_id in state["index"]["buckets"].get(name, ()):
+        bucket = state["index"]["buckets"].get(name, ())
+        meter.spend(len(bucket))
+        for record_id in bucket:
             rec = state["by_id"][record_id]
             if spec["band"] != "*" and rec["band"] != spec["band"]:
                 continue
             if spec["facet"] != "*" and rec["keytype"] != spec["facet"]:
                 continue
-            if rec["weight"] <= spec["floor"]:
+            if rec["weight"] < spec["floor"]:
                 continue
             cell = cells.get((name, rec["band"]))
             if cell is None:
@@ -56,7 +61,7 @@ def run(state, spec, meter):
                 if rec["weight"] > cell["worst"]:
                     cell["worst"] = rec["weight"]
     rows = list(cells.values())
-    rows.sort(key=lambda row: (-row["hits"], row["host"]))
+    rows.sort(key=lambda row: (-row["worst"], row["host"], BAND_AT[row["band"]]))
     rows = rows[: spec["limit"]]
-    state["keeper"].put(key, rows)
-    return rows
+    state["keeper"].put(_key_of(spec), rows)
+    return [dict(row) for row in rows]
